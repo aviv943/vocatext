@@ -1,15 +1,46 @@
 {
-  "name": "transcribe",
+  "name": "vocatext",
   "version": "0.1.0",
   "private": true,
+  "description": "Browser-side audio compression plus AI transcription. Upload audio or video, get a clean, polished transcript in 99 languages with optional translation.",
+  "keywords": [
+    "transcription",
+    "speech-to-text",
+    "whisper",
+    "openai",
+    "ffmpeg",
+    "webassembly",
+    "nextjs",
+    "translation",
+    "subtitles",
+    "audio",
+    "video"
+  ],
+  "homepage": "https://github.com/aviv943/vocatext#readme",
+  "bugs": {
+    "url": "https://github.com/aviv943/vocatext/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aviv943/vocatext.git"
+  },
+  "license": "MIT",
+  "author": "Aviv Miranda (https://github.com/aviv943)",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.12.10",
+    "@ffmpeg/util": "^0.12.1",
     "next": "16.1.6",
+    "openai": "^6.27.0",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
