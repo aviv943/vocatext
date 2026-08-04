@@ -1,0 +1,78 @@
+name: Feature request
+description: Suggest a capability or improvement
+title: "[Feature]: "
+labels: ["enhancement", "needs triage"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion.
+
+        Have a look at the [roadmap](https://github.com/aviv943/vocatext#roadmap) first —
+        if it is already listed, comment there instead so the discussion stays in one place.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the situation you are in, not the solution you have in mind. This is the most useful part of the request.
+      placeholder: |
+        I transcribe interviews with two speakers. The transcript is accurate but
+        runs everything together, so I spend a long time working out who said what.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+      description: Your proposed solution, if you have one.
+      placeholder: |
+        Label each paragraph with a speaker, and include the labels in the download.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Other approaches, or how you work around it today.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app?
+      options:
+        - Audio processing (FFmpeg, chunking)
+        - Transcription
+        - Polish and translation
+        - User interface
+        - API
+        - Deployment and operations
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you be willing to work on this?
+      options:
+        - "Yes, I would like to implement it"
+        - "Yes, with some guidance"
+        - "No, but I am happy to test it"
+        - "No"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Mockups, links to prior art, or examples from other tools.
+    validations:
+      required: false

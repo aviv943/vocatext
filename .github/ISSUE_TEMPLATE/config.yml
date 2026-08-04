@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/aviv943/vocatext/blob/main/docs/TROUBLESHOOTING.md
+    about: Most problems have a documented cause and fix here. Please check before opening an issue.
+
+  - name: Questions and ideas
+    url: https://github.com/aviv943/vocatext/discussions
+    about: For usage questions, setup help, or open-ended ideas, start a discussion.
+
+  - name: Report a security vulnerability
+    url: https://github.com/aviv943/vocatext/security/advisories/new
+    about: Please report security issues privately, never as a public issue.

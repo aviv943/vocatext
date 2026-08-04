@@ -1,0 +1,138 @@
+name: Bug report
+description: Something is not working the way it should
+title: "[Bug]: "
+labels: ["bug", "needs triage"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a report.
+
+        Before you start, two quick things:
+
+        - Check [TROUBLESHOOTING.md](https://github.com/aviv943/vocatext/blob/main/docs/TROUBLESHOOTING.md) — most issues are covered there with a fix.
+        - **Never paste an API key.** If one appears in a log you are about to paste, redact it and [revoke it](https://platform.openai.com/api-keys).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight
+      options:
+        - label: I read the troubleshooting guide and my issue is not covered there
+          required: true
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+      placeholder: |
+        I uploaded a 45-minute MP4 and the transcript stopped after about 20 minutes.
+        I expected the whole recording to be transcribed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Exactly what you did, in order.
+      placeholder: |
+        1. Started the dev server with `npm run dev`
+        2. Set source language to English, output to "Same as source"
+        3. Dropped in a 45-minute .mp4 (about 300 MB)
+        4. Waited for it to finish
+        5. Transcript ended mid-sentence
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Which stage fails?
+      description: The progress tracker names the stage it was on.
+      options:
+        - Preparing (loading the audio processor)
+        - Processing audio (FFmpeg transcode)
+        - Transcribing
+        - Polishing
+        - After completion (output is wrong)
+        - Never starts / UI issue
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: file-details
+    attributes:
+      label: Input file details
+      description: Format, approximate size, approximate duration, language. Do not upload the file itself.
+      placeholder: ".mp4, ~300 MB, 45 minutes, English, recorded on Zoom"
+    validations:
+      required: true
+
+  - type: textarea
+    id: browser-console
+    attributes:
+      label: Browser console output
+      description: |
+        Filter on `[AudioProcessor]`, `[Transcribe]`, and `[ffmpeg]`. Redact file names if they are sensitive.
+      render: text
+      placeholder: |
+        [AudioProcessor] Input file: talk.mp4 | 300.0 MB | type: video/mp4
+        [AudioProcessor] FFmpeg exit code: 0
+        [AudioProcessor] Compressed output: 10.80 MB | estimated ~45.0 min
+        [AudioProcessor] Splitting: totalSize=10.80 MB | chunks=3 | chunkDuration=902s
+    validations:
+      required: false
+
+  - type: textarea
+    id: server-logs
+    attributes:
+      label: Server logs
+      description: Output from `npm run dev`, or your host's function logs. Lines start with `[API/transcribe]` or `[API/polish]`.
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: "Chrome 140 on Windows 11"
+    validations:
+      required: true
+
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`
+      placeholder: "v20.11.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where is it running?
+      options:
+        - Local development (npm run dev)
+        - Local production build (npm run start)
+        - Vercel
+        - Docker
+        - Self-hosted Node
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Non-default configuration
+      description: Any changed env vars or constants (chunk size, segment size, models, rate limits). **Do not include your API key.**
+    validations:
+      required: false
