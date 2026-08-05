@@ -1,6 +1,6 @@
 # API reference
 
-VocaText exposes two HTTP endpoints. The browser UI is just one consumer of them —
+VocaText exposes four HTTP endpoints. The browser UI is just one consumer of them —
 you can call them directly from a script, a CLI, or another service.
 
 Base URL is your deployment origin (`http://localhost:3000` in development).
@@ -8,6 +8,8 @@ Base URL is your deployment origin (`http://localhost:3000` in development).
 - [Conventions](#conventions)
 - [POST /api/transcribe](#post-apitranscribe)
 - [POST /api/polish](#post-apipolish)
+- [POST /api/analyze](#post-apianalyze)
+- [POST /api/ask](#post-apiask)
 - [Rate limiting](#rate-limiting)
 - [Error reference](#error-reference)
 - [End-to-end example](#end-to-end-example)
@@ -41,8 +43,8 @@ front of it — see
 The 500/502 split is deliberate: 500 is *your deployment's* problem, 502 is
 *OpenAI's*. They need different responses.
 
-**Timeouts.** Both routes declare `maxDuration = 60`, so a single request has 60
-seconds to complete. Some hosting tiers enforce a lower cap.
+**Timeouts.** All routes declare `maxDuration = 300`, so a single request has five
+minutes to complete. Serverless tiers usually enforce a lower cap; running locally there is none.
 
 ---
 
@@ -57,13 +59,31 @@ Transcribes one audio file to text.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `audio` | File | **Yes** | The audio file. Max **25 MB**. |
-| `language` | string | No | ISO 639-1 code (`en`, `he`, `ja`, …) as a source-language hint. Omit for auto-detect. |
+| `model` | string | No | Overrides `TRANSCRIPTION_MODEL`. See the table below. |
+| `language` | string | No | ISO 639-1 code (`en`, `he`, `ja`, …). Omit for auto-detect. |
+| `context` | string | No | Free-form description of the recording. Improves ambiguous audio. |
+| `keywords` | string (repeated) | No | Expected names and jargon. Repeat the field per term, up to 100. |
 
 The `audio` field must be an actual file part — a string value is rejected with 400.
 
+**Parameters are filtered by model.** Each model accepts a different set, and sending
+an unsupported one is a hard 400, so the route drops anything the chosen model cannot
+take rather than forwarding it:
+
+| Model | `context` | `keywords` | Language field | Speaker labels |
+|---|---|---|---|---|
+| `gpt-transcribe` *(default)* | ✅ | ✅ | `languages` (array) | ✗ |
+| `gpt-4o-transcribe-diarize` | ✗ | ✗ | — | ✅ |
+| `gpt-4o-transcribe` | ✅ | ✗ | `language` | ✗ |
+| `gpt-4o-mini-transcribe` | ✅ | ✗ | `language` | ✗ |
+| `whisper-1` | ✅ | ✗ | `language` | ✗ |
+
+An unrecognised model falls back to the most conservative set — it will work, just
+without hints. Capabilities live in [`src/lib/models.ts`](../src/lib/models.ts).
+
 The 25 MB ceiling matches OpenAI's own per-file limit. VocaText's browser pipeline
-targets 4 MB chunks, well under it; if you are calling this route directly with larger
-files, split them yourself.
+targets 10 MB chunks (~42 minutes), well under it; if you are calling this route
+directly with larger files, split them yourself.
 
 Supplying `language` measurably improves accuracy on short clips, heavily accented
 speech, and audio that opens with silence or music — auto-detect only has the first
@@ -75,7 +95,18 @@ few seconds to work with. Valid codes are the `code` values in
 `200 OK`
 
 ```json
-{ "text": "The full transcription of the submitted audio." }
+{ "text": "The full transcription of the submitted audio.", "speakers": [] }
+```
+
+With a diarizing model, `text` is rendered as labelled turns and `speakers` lists the
+labels found. Consecutive segments from one speaker are merged, so a long turn reads
+as a paragraph rather than a stutter of one-line labels:
+
+```json
+{
+  "text": "Speaker A: So how did the migration go?\n\nSpeaker B: It slipped, and I flagged it twice.",
+  "speakers": ["A", "B"]
+}
 ```
 
 ### Example
@@ -108,7 +139,7 @@ const { text } = await res.json();
 |---|---|---|
 | `400` | `No audio file provided.` | `audio` missing, or not a file part |
 | `400` | `File too large (N MB). Maximum is 25 MB.` | Over the size cap |
-| `429` | `Too many requests. Please try again shortly.` | Over 10 requests/minute |
+| `429` | `Too many requests. Please try again shortly.` | Over the per-minute limit |
 | `500` | `Server misconfiguration: OPENAI_API_KEY is not set.` | No API key on the server |
 | `502` | *(message forwarded from OpenAI)* | Upstream failure |
 
@@ -127,6 +158,8 @@ optionally translates it. **The response is a stream, not JSON.**
 |---|---|---|---|
 | `text` | string | **Yes** | Text to polish. Max **100,000 characters**. |
 | `targetLanguage` | string | No | Translate the result into this language. A human-readable name (`"Spanish"`, `"Hebrew"`) works best, since it goes into the prompt verbatim. |
+| `previousContext` | string | No | Tail of the preceding polished segment. Keeps style and terminology consistent across a seam; the model is told not to repeat it. |
+| `model` | string | No | Overrides `POLISH_MODEL`. |
 
 ### Response
 
@@ -144,13 +177,18 @@ and no SSE framing — just raw UTF-8 text arriving in chunks.
 The system prompt is intentionally strict, because models asked to "clean up" text
 tend to quietly summarise it.
 
-It **will** add paragraph breaks at topic shifts, fix punctuation and sentence
-boundaries, smooth grammatical awkwardness, and preserve technical terms, names, and
-numbers verbatim.
+It **will** remove pure disfluencies ("um", "uh", stutters, abandoned false starts),
+add paragraph breaks at topic shifts and speaker changes, fix punctuation and sentence
+boundaries, and preserve technical terms, names, numbers, and speaker labels verbatim.
 
-It **will not** remove sentences or ideas, summarise or condense, drop words it
-considers redundant, or add commentary and headers. The prompt additionally requires
-output to be at least 95% of the input length.
+It **will not** remove sentences or ideas, summarise or condense, drop hedges or
+repetitions that carry meaning, or add commentary. It is also explicitly forbidden
+from **softening or sanitising blunt, critical, or emotional statements**, and from
+"correcting" the speaker's facts or reasoning — the record should say what was said.
+
+**A truncation marker may be appended.** If the model stops because it hit its token
+ceiling, the route appends `\n\n<<<VOCATEXT_TRUNCATED>>>` to the stream. Strip it and
+treat the segment as incomplete; without this, truncation reads as a finished result.
 
 The full prompt is in [`src/app/api/polish/route.ts`](../src/app/api/polish/route.ts)
 and is worth reading before you change it.
@@ -213,17 +251,130 @@ rule does.
 
 ---
 
+## POST /api/analyze
+
+Indexes one transcript: title, summary, topics, key points, and — the useful part —
+a strict relevance judgement against topics you describe in your own words.
+
+### Request
+
+`Content-Type: application/json`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `text` | string | **Yes** | The transcript. Truncated at 400,000 characters. |
+| `focus` | string[] | No | Up to 10 topics to test the recording against, in plain language. |
+| `model` | string | No | Overrides `ANALYZE_MODEL`. |
+
+### Response
+
+`200 OK`, JSON:
+
+```json
+{
+  "analysis": {
+    "title": "Concerns About Review and On-Call",
+    "summary": "The speaker disputes Daniela's assessment that their Kessler migration work was late...",
+    "topics": ["performance review dispute", "on-call workload", "burnout"],
+    "speakers": "One speaker, apparently an employee discussing feedback from Daniela",
+    "keyPoints": ["Daniela said the speaker's Kessler migration work was late."],
+    "sentiment": "tense",
+    "matches": [
+      {
+        "focus": "burnout or workload complaints",
+        "relevant": true,
+        "confidence": "high",
+        "evidence": "I have been carrying the on-call rotation basically alone since March"
+      },
+      { "focus": "budget planning", "relevant": false, "confidence": "high", "evidence": "" }
+    ]
+  }
+}
+```
+
+`matches` always contains one entry per supplied `focus` topic, including the ones
+that did not match — an explicit "no" is as useful as a "yes" when triaging.
+
+The prompt instructs the model to be strict: a passing mention is not a discussion,
+and anything marked relevant must carry a verbatim supporting quote.
+
+```bash
+curl -sX POST http://localhost:3000/api/analyze \
+  -H "Content-Type: application/json" \
+  -d '{"text":"...transcript...","focus":["disagreements with my manager"]}'
+```
+
+### Errors
+
+| Code | Cause |
+|---|---|
+| `400` | `text` missing, or body is not valid JSON |
+| `429` | Rate limited |
+| `500` | `OPENAI_API_KEY` not set |
+| `502` | Upstream failure, or the model did not return parseable JSON |
+
+If a model rejects JSON mode, the route automatically retries without it — the
+prompt demands JSON regardless, so this degrades rather than fails.
+
+---
+
+## POST /api/ask
+
+Answers one question across many transcripts, with citations. **Streams.**
+
+### Request
+
+`Content-Type: application/json`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `question` | string | **Yes** | The question. |
+| `documents` | object[] | **Yes** | `{ id?, title?, text }`. At least one. |
+| `model` | string | No | Overrides `ASK_MODEL`. |
+
+Documents share a 600,000-character budget, divided evenly so one enormous recording
+cannot crowd out the rest — for a "which of these mention X" question, breadth beats
+depth. Anything trimmed is named in the prompt so the model can flag its answer as
+potentially incomplete.
+
+### Response
+
+`200 OK`, `Content-Type: text/plain; charset=utf-8`, streamed. Same decoding rules as
+[`/api/polish`](#post-apipolish) — use `{ stream: true }`.
+
+The system prompt restricts the model to the supplied transcripts, requires a
+`[Recording title]` citation on every claim, and forbids paraphrasing quotations or
+softening blunt wording.
+
+```bash
+curl -sN -X POST http://localhost:3000/api/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question":"Which recordings describe a problem with a manager?","documents":[{"title":"Voice memo 12 March","text":"..."}]}'
+```
+
+### Errors
+
+| Code | Cause |
+|---|---|
+| `400` | `question` empty, or `documents` empty/missing `text` |
+| `429` | Rate limited |
+| `500` | `OPENAI_API_KEY` not set |
+| `502` | Upstream failure before streaming began |
+
+---
+
 ## Rate limiting
 
 Both routes apply a per-IP sliding-window limit, tracked independently per route:
 
-| Route | Limit | Window |
-|---|---|---|
-| `/api/transcribe` | 10 requests | 60 seconds |
-| `/api/polish` | 20 requests | 60 seconds |
+| Route | Limit | Window | Env override |
+|---|---|---|---|
+| `/api/transcribe` | 120 requests | 60 seconds | `RATE_LIMIT_TRANSCRIBE_PER_MIN` |
+| `/api/polish`, `/api/analyze`, `/api/ask` | 120 requests | 60 seconds | `RATE_LIMIT_POLISH_PER_MIN` |
 
-Polish gets the higher budget because a single file produces more polish calls than
-transcribe calls.
+The defaults are deliberately generous — VocaText is designed to run locally against
+your own key, where the only caller is you, and a batch of fifteen recordings fires a
+lot of requests. Lower them if anyone else can reach the deployment.
 
 A limited response is `429` with a `Retry-After` header in **seconds**:
 

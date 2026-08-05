@@ -1,14 +1,16 @@
 'use client';
 
-import { useState, useCallback } from 'react';
-import { useTranscription } from '@/hooks/use-transcription';
+import { useState, useCallback, useMemo } from 'react';
+import { useLibrary } from '@/hooks/use-library';
 import { UploadZone } from '@/components/upload-zone';
-import { ProgressTracker } from '@/components/progress-tracker';
-import { TranscriptionResult } from '@/components/transcription-result';
-import { LanguageSelector } from '@/components/language-selector';
-import { AUTO_DETECT, SAME_AS_SOURCE } from '@/lib/constants';
-
-const PROCESSING_STEPS = new Set(['initializing', 'processing', 'transcribing', 'polishing']);
+import { RecordingCard } from '@/components/recording-card';
+import { AskPanel } from '@/components/ask-panel';
+import {
+  SettingsPanel,
+  DEFAULT_SETTINGS,
+  parseList,
+  type Settings,
+} from '@/components/settings-panel';
 
 function WaveformIcon({ className }: { className?: string }) {
   return (
@@ -29,150 +31,223 @@ function WaveformIcon({ className }: { className?: string }) {
   );
 }
 
-const BADGES = [
-  { label: 'AI-Powered', icon: '⚡' },
-  { label: 'Browser Processing', icon: '🔒' },
-  { label: 'Real-time Streaming', icon: '⏱' },
-];
-
 export default function Home() {
-  const { state, transcribe, cancel, reset } = useTranscription();
-  const [sourceLanguage, setSourceLanguage] = useState(AUTO_DETECT);
-  const [targetLanguage, setTargetLanguage] = useState(SAME_AS_SOURCE);
-  const isIdle = state.step === 'idle';
+  const { recordings, active, queueLength, loaded, enqueue, cancelAll, remove, reanalyzeAll } =
+    useLibrary();
 
-  const handleFileSelect = useCallback(
-    (file: File) => transcribe(file, { sourceLanguage, targetLanguage }),
-    [transcribe, sourceLanguage, targetLanguage],
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [search, setSearch] = useState('');
+  const [matchesOnly, setMatchesOnly] = useState(false);
+
+  const busy = active !== null || queueLength > 0;
+
+  const handleFiles = useCallback(
+    (files: File[]) => {
+      enqueue(
+        files,
+        {
+          sourceLanguage: settings.sourceLanguage,
+          targetLanguage: settings.targetLanguage,
+          transcriptionModel: settings.transcriptionModel,
+          context: settings.context.trim() || undefined,
+          keywords: parseList(settings.keywords),
+        },
+        parseList(settings.focus),
+      );
+    },
+    [enqueue, settings],
   );
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return recordings.filter((r) => {
+      if (matchesOnly && !(r.analysis?.matches ?? []).some((m) => m.relevant)) return false;
+      if (!term) return true;
+      const haystack = [
+        r.fileName,
+        r.analysis?.title ?? '',
+        r.analysis?.summary ?? '',
+        ...(r.analysis?.topics ?? []),
+        r.rawText,
+        r.polishedText,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(term);
+    });
+  }, [recordings, search, matchesOnly]);
+
+  const matchCount = recordings.filter((r) =>
+    (r.analysis?.matches ?? []).some((m) => m.relevant),
+  ).length;
+
+  const exportAll = useCallback(() => {
+    const done = recordings.filter((r) => r.status === 'complete');
+    const body = done
+      .map((r) => {
+        const head = [
+          `${'='.repeat(70)}`,
+          `FILE:    ${r.fileName}`,
+          r.analysis?.title ? `TITLE:   ${r.analysis.title}` : '',
+          r.analysis?.summary ? `SUMMARY: ${r.analysis.summary}` : '',
+          r.analysis?.topics?.length ? `TOPICS:  ${r.analysis.topics.join(', ')}` : '',
+          `${'='.repeat(70)}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        return `${head}\n\n--- POLISHED ---\n${r.polishedText}\n\n--- RAW ---\n${r.rawText}\n`;
+      })
+      .join('\n\n');
+
+    const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vocatext-transcripts-${done.length}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [recordings]);
 
   return (
     <div className="relative min-h-screen bg-zinc-950 flex flex-col">
-      {/* Background glow */}
       <div className="fixed inset-0 bg-hero-glow pointer-events-none animate-pulse-glow" />
 
-      <main className="relative flex-1 flex flex-col items-center px-4 py-16 sm:py-24">
-        {/* Brand header */}
-        <header className="text-center mb-12 animate-fade-in-slow">
-          <div className="flex items-center justify-center gap-3 mb-4">
-            <WaveformIcon className="w-8 h-8 animate-float" />
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-brand-gradient">
+      <main className="relative flex-1 w-full max-w-3xl mx-auto px-4 py-12 sm:py-16 space-y-8">
+        <header className="text-center">
+          <div className="flex items-center justify-center gap-3 mb-3">
+            <WaveformIcon className="w-7 h-7 animate-float" />
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-brand-gradient">
               VocaText
             </h1>
           </div>
-          <p className="text-zinc-400 text-sm sm:text-base max-w-md mx-auto leading-relaxed">
-            Upload audio or video &mdash; get a clean, polished transcription
-            powered by AI.
+          <p className="text-zinc-400 text-sm max-w-lg mx-auto leading-relaxed">
+            Transcribe a pile of recordings at once, then find the ones that matter.
+            Everything stays on this device except the compressed audio.
           </p>
-
-          {/* Feature badges */}
-          {isIdle && (
-            <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
-              {BADGES.map(({ label, icon }) => (
-                <span
-                  key={label}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full
-                             bg-zinc-800/60 border border-zinc-700/40 text-zinc-400
-                             text-xs font-medium backdrop-blur-sm"
-                >
-                  <span className="text-[11px]">{icon}</span>
-                  {label}
-                </span>
-              ))}
-            </div>
-          )}
         </header>
 
-        {/* Content */}
-        <div className="w-full max-w-xl">
-          {isIdle && (
-            <div className="animate-fade-in space-y-5">
-              <UploadZone onFileSelect={handleFileSelect} />
-              <LanguageSelector
-                sourceLanguage={sourceLanguage}
-                targetLanguage={targetLanguage}
-                onSourceChange={setSourceLanguage}
-                onTargetChange={setTargetLanguage}
-              />
-            </div>
-          )}
+        <UploadZone onFilesSelect={handleFiles} disabled={false} />
 
-          {PROCESSING_STEPS.has(state.step) && (
-            <div className="animate-fade-in space-y-4">
-              <ProgressTracker state={state} />
-              <div className="text-center">
+        <SettingsPanel settings={settings} onChange={setSettings} disabled={busy} />
+
+        {busy && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-500/20 bg-blue-500/[0.05] px-4 py-2.5">
+            <p className="text-xs text-blue-300">
+              {active ? `Working on ${active.fileName}` : 'Starting...'}
+              {queueLength > 0 && ` — ${queueLength} more waiting`}
+            </p>
+            <button
+              onClick={cancelAll}
+              className="text-xs text-zinc-400 hover:text-red-400 transition-colors shrink-0"
+            >
+              Cancel all
+            </button>
+          </div>
+        )}
+
+        {recordings.length > 0 && <AskPanel recordings={recordings} />}
+
+        {recordings.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <h2 className="text-xs font-semibold uppercase tracking-[0.15em] text-zinc-500">
+                Recordings ({recordings.length})
+              </h2>
+              <div className="flex items-center gap-2">
+                {parseList(settings.focus).length > 0 && (
+                  <button
+                    onClick={() => reanalyzeAll(parseList(settings.focus))}
+                    disabled={busy}
+                    className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-40"
+                  >
+                    Re-check topics
+                  </button>
+                )}
                 <button
-                  onClick={cancel}
-                  className="text-sm text-zinc-500 hover:text-zinc-300 transition-colors
-                             underline underline-offset-2 decoration-zinc-700"
+                  onClick={exportAll}
+                  className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
                 >
-                  Cancel
+                  Export all
                 </button>
               </div>
             </div>
-          )}
 
-          {state.step === 'complete' && (
-            <div className="animate-fade-in">
-              <TranscriptionResult
-                rawText={state.rawText}
-                polishedText={state.polishedText}
-                fileName={state.fileName}
-                onReset={reset}
+            <div className="flex gap-2">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search across every transcript..."
+                className="flex-1 bg-zinc-900/60 border border-zinc-700/50 rounded-lg px-3 py-2 text-sm
+                           text-zinc-200 placeholder:text-zinc-600 focus:outline-none
+                           focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500/40"
               />
+              {matchCount > 0 && (
+                <button
+                  onClick={() => setMatchesOnly((v) => !v)}
+                  className={`px-3 py-2 rounded-lg text-xs border transition-colors shrink-0 ${
+                    matchesOnly
+                      ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                      : 'bg-zinc-900/60 border-zinc-700/50 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Matches ({matchCount})
+                </button>
+              )}
             </div>
-          )}
 
-          {state.step === 'error' && (
-            <div className="animate-fade-in text-center space-y-5">
-              <div className="bg-red-500/[0.06] border border-red-500/15 rounded-xl px-6 py-5">
-                <p className="text-red-400/90 text-sm leading-relaxed">{state.error}</p>
+            {filtered.length === 0 ? (
+              <p className="text-xs text-zinc-600 text-center py-6">
+                Nothing matches that filter.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {filtered.map((r) => (
+                  <RecordingCard
+                    key={r.id}
+                    recording={r}
+                    activeMessage={active?.id === r.id ? active.progress.message : undefined}
+                    activeProgress={active?.id === r.id ? active.progress.progress : undefined}
+                    livePolish={active?.id === r.id ? active.livePolish : undefined}
+                    onRemove={remove}
+                    highlight={search}
+                  />
+                ))}
               </div>
-              <button
-                onClick={reset}
-                className="text-sm text-zinc-500 hover:text-zinc-300 transition-colors
-                           underline underline-offset-2 decoration-zinc-700"
-              >
-                Try again
-              </button>
-            </div>
-          )}
-        </div>
+            )}
+          </section>
+        )}
 
-        {/* How it works section - only on idle */}
-        {isIdle && (
-          <section className="mt-20 w-full max-w-2xl animate-fade-in-slow" style={{ animationDelay: '0.2s' }}>
-            <h2 className="text-center text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500 mb-8">
+        {loaded && recordings.length === 0 && (
+          <section className="text-center py-8">
+            <h2 className="text-xs font-semibold uppercase tracking-[0.15em] text-zinc-500 mb-5">
               How it works
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
               {[
                 {
                   step: '01',
-                  title: 'Upload',
-                  desc: 'Drop your audio or video file in any common format.',
+                  title: 'Drop them all in',
+                  desc: 'Select every recording at once. They queue up and run one after another.',
                 },
                 {
                   step: '02',
-                  title: 'Transcribe',
-                  desc: 'AI processes and transcribes your content in seconds.',
+                  title: 'Say what you seek',
+                  desc: 'Each recording gets a summary, topics, and a flag if it matches.',
                 },
                 {
                   step: '03',
-                  title: 'Polish & Export',
-                  desc: 'Get a clean, readable transcript ready to copy or download.',
+                  title: 'Search and ask',
+                  desc: 'Search every transcript, or ask a question across all of them at once.',
                 },
               ].map(({ step, title, desc }) => (
                 <div
                   key={step}
-                  className="group relative rounded-xl border border-zinc-800/60 bg-zinc-900/30
-                             p-5 text-center transition-all duration-300
-                             hover:border-zinc-700/60 hover:bg-zinc-900/50"
+                  className="rounded-xl border border-zinc-800/60 bg-zinc-900/30 p-4"
                 >
-                  <div className="text-[10px] font-bold tracking-[0.15em] text-blue-400/60 uppercase mb-2">
+                  <div className="text-[10px] font-bold tracking-[0.15em] text-blue-400/60 uppercase mb-1.5">
                     Step {step}
                   </div>
-                  <h3 className="text-sm font-semibold text-zinc-200 mb-1.5">{title}</h3>
+                  <h3 className="text-sm font-semibold text-zinc-200 mb-1">{title}</h3>
                   <p className="text-xs text-zinc-500 leading-relaxed">{desc}</p>
                 </div>
               ))}
@@ -181,20 +256,17 @@ export default function Home() {
         )}
       </main>
 
-      {/* Footer */}
-      <footer className="relative border-t border-zinc-800/40 py-6 px-4">
-        <div className="max-w-2xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-600">
+      <footer className="relative border-t border-zinc-800/40 py-5 px-4">
+        <div className="max-w-3xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-zinc-600">
           <div className="flex items-center gap-2">
-            <WaveformIcon className="w-4 h-4 opacity-50" />
+            <WaveformIcon className="w-3.5 h-3.5 opacity-50" />
             <span>VocaText</span>
             <span className="text-zinc-700">&middot;</span>
-            <span>Audio &amp; video transcription</span>
+            <span>Transcripts stay in this browser</span>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800/50 text-zinc-500 text-[10px] font-medium">
-              v0.1.0
-            </span>
-          </div>
+          <span className="px-2 py-0.5 rounded bg-zinc-800/50 text-zinc-500 text-[10px] font-medium">
+            v0.2.0
+          </span>
         </div>
       </footer>
     </div>

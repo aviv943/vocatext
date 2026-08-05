@@ -28,8 +28,12 @@ cp .env.example .env.local
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `OPENAI_API_KEY` | **Yes** | — | Your OpenAI key. Server-side only. |
-| `TRANSCRIPTION_MODEL` | No | `gpt-4o-transcribe` | Speech-to-text model |
-| `POLISH_MODEL` | No | `gpt-4o-mini` | Model for polish and translation |
+| `TRANSCRIPTION_MODEL` | No | `gpt-transcribe` | Speech-to-text model |
+| `POLISH_MODEL` | No | `gpt-5.6-terra` | Polish and translation |
+| `ANALYZE_MODEL` | No | `gpt-5.6-terra` | Per-recording summary and topic matching |
+| `ASK_MODEL` | No | `gpt-5.6-sol` | Cross-recording question answering |
+| `RATE_LIMIT_TRANSCRIBE_PER_MIN` | No | `120` | Per-IP transcribe requests per minute |
+| `RATE_LIMIT_POLISH_PER_MIN` | No | `120` | Per-IP requests per minute for the text routes |
 
 Notes that matter:
 
@@ -47,37 +51,87 @@ Notes that matter:
 
 ## Model selection
 
-### `TRANSCRIPTION_MODEL`
+Capabilities live in [`src/lib/models.ts`](../src/lib/models.ts), which is the single
+source of truth for which parameters each model accepts. Every entry there was
+verified against the live API, because the quirks are not guessable from docs.
 
-Read in [`src/app/api/transcribe/route.ts`](../src/app/api/transcribe/route.ts):
+### Transcription
 
-```ts
-const model = process.env.TRANSCRIPTION_MODEL || 'gpt-4o-transcribe';
-```
+| Value | Vocabulary hints | Speaker labels | Trade-off |
+|---|---|---|---|
+| `gpt-transcribe` *(default)* | ✅ | ✗ | Best accuracy. Accepts `prompt`, `keywords`, and `languages`. Billed per minute |
+| `gpt-4o-transcribe-diarize` | ✗ | ✅ | Labels speakers, but rejects both `prompt` and `keywords` and is weaker on proper nouns |
+| `gpt-4o-transcribe` | ✗ | ✗ | Previous default. Accepts `prompt` but not `keywords` |
+| `gpt-4o-mini-transcribe` | ✗ | ✗ | Cheapest, weaker on difficult audio |
+| `whisper-1` | ✗ | ✗ | Legacy. The only model with word-level timestamps and SRT/VTT output |
+
+> **Measured, not assumed.** On the same test clip, `gpt-transcribe` produced
+> "Kubernetes" and "PostHog" correctly while `gpt-4o-transcribe-diarize` produced
+> "Cúbernetes" and "Posthog" — and it cannot take keyword hints to fix that. Pick
+> diarization when *who spoke* matters more than exact proper nouns.
+
+Adding a model? Add it to `TRANSCRIPTION_MODELS` too. An unknown model falls back to
+the most conservative capability set, so it will work but without hints.
+
+### Text models
+
+`POLISH_MODEL`, `ANALYZE_MODEL`, and `ASK_MODEL` all take chat models.
 
 | Value | Trade-off |
 |---|---|
-| `gpt-4o-transcribe` *(default)* | Best accuracy, especially on accented speech and technical vocabulary |
-| `gpt-4o-mini-transcribe` | Noticeably cheaper, slightly weaker on hard audio |
-| `whisper-1` | The legacy model. Still solid, and the only one that supports verbose output with timestamps — relevant if you are building subtitle export |
+| `gpt-5.6-sol` | Maximum reasoning. Default for `ASK_MODEL` |
+| `gpt-5.6-terra` | Balanced. Default for polish and analysis |
+| `gpt-5.6-luna` | Fastest and cheapest of the 5.6 tier |
+| `gpt-5.4-mini` | Accepts `temperature: 0`, so runs are reproducible |
+| `gpt-4o-mini` | Previous default. Noticeably weaker at resisting summarisation |
 
-Any model your key can reach and that accepts the audio-transcriptions endpoint will
-work; the route passes the string straight through.
+> **GPT-5.5 and newer reject an explicit `temperature`** — not silently ignored, a
+> hard 400: *"does not support 0 with this model. Only the default (1) value is
+> supported."* `buildChatParams()` omits it for those models. If you add a model to
+> the registry, set `supportsTemperature` correctly or requests will fail.
 
-### `POLISH_MODEL`
+> **Reasoning models spend the completion budget internally.** `gpt-5.5` with a
+> 16-token ceiling returns an *empty string* with `finish_reason: "length"` — the
+> reasoning consumed it all. `buildChatParams()` triples the budget for models
+> flagged `reasoning: true`.
 
-Read in [`src/app/api/polish/route.ts`](../src/app/api/polish/route.ts):
+Polish is the biggest cost lever, since it processes the whole transcript as both
+input and output tokens.
 
-```ts
-const model = process.env.POLISH_MODEL || 'gpt-4o-mini';
-```
+### Reasoning effort
 
-This is a formatting task, not a reasoning task, so a small model is the right default
-and a larger one buys little. Where a larger model *does* help is translation quality
-on idiomatic or domain-heavy speech.
+How hard the model thinks before answering. Accepted values are `none`, `low`,
+`medium`, and `high` — **`minimal` is rejected**, and pre-5.x models reject the
+parameter entirely, so it is only sent to models flagged `supportsReasoningEffort`.
 
-This is also the single biggest cost lever in the app — polish processes the entire
-transcript as both input and output tokens.
+| Variable | Default | Why |
+|---|---|---|
+| `POLISH_EFFORT` | `low` | Reformatting is not a judgement task. Deliberation adds latency to every segment of every recording and does not improve the output |
+| `ANALYZE_EFFORT` | `high` | Deciding whether a recording bears on a topic *is* judgement, especially when the topic is only implied |
+| `ASK_EFFORT` | `high` | The most reasoning-heavy task in the app |
+
+> **Effort amplifies whatever the prompt asks for — including the wrong thing.**
+>
+> This was measured, not assumed. An earlier analyze prompt said *"Be strict: a
+> passing mention is not a discussion."* Tested against a transcript where a
+> manager problem was only implied — a reassignment right after a heated
+> disagreement, with nobody ever using the word "unfair" — that prompt was
+> **unstable across effort levels**: it found the match at `low`, missed it at
+> `medium`, and found it again at `high`. Raising effort made the model apply the
+> strictness harder, so it deliberated its way into rejecting a real match on the
+> grounds that nothing was stated outright.
+>
+> Reframing the prompt around *"would someone investigating this want to read
+> it?"* made the result stable at every effort level and raised confidence from
+> medium to high — while a control transcript on an unrelated subject still
+> correctly matched nothing.
+>
+> The lesson generalises: before raising effort on a task, check that your prompt
+> asks for the thing you actually want more of.
+
+If you edit the analyze prompt, keep the triage framing and the explicit
+false-negative asymmetry. A missed recording is never reviewed; a false positive
+costs seconds of reading.
 
 ---
 
@@ -100,7 +154,7 @@ anyway.
 
 | Setting | Why this value | If you change it |
 |---|---|---|
-| `bitrate: '32k'` | ~4000 bytes/second, which makes size-to-duration math exact | **Also update the chunking math.** `split()` derives duration from bitrate; a mismatch produces wrong chunk boundaries |
+| `bitrate: '32k'` | ~4000 bytes/second, which makes size-to-duration math exact | Safe to change. `split()` reads this constant directly, so the chunking math self-adjusts. Raising it to `48k` helps noisy or overlapping-speaker audio |
 | `sampleRate: 16000` | Standard for speech models; captures everything up to 8 kHz | Raising it inflates file size with no accuracy gain |
 | `channels: 1` | Halves size; models mix to mono regardless | Stereo only matters if you plan to do channel-based speaker separation |
 | `format: 'mp3'` | Universally supported by the API, good compression | Opus is more efficient at low bitrates but check API support first |
@@ -115,40 +169,35 @@ anyway.
 
 ```ts
 export const CHUNK_CONFIG = {
-  maxSizeBytes: 4 * 1024 * 1024,  // 4 MB
-  durationSeconds: 600,
+  maxSizeBytes: 10 * 1024 * 1024,  // 10 MB ≈ 42 minutes at 32 kbps
+  overlapSeconds: 2,
 } as const;
 ```
 
-`maxSizeBytes` is the threshold above which audio is split. At 32 kbps, 4 MB is
-roughly **17 minutes** of audio.
+`maxSizeBytes` is the threshold above which audio is split.
 
-The API's hard limit is 25 MB, so why 4? Three reasons: a 4 MB upload finishes fast on
-a mediocre connection, each chunk's transcription returns quickly enough to keep the
-progress bar moving, and there is generous headroom under the 60-second route timeout.
-Larger chunks mean fewer requests but a much worse failure mode — one timeout loses
-17 minutes of work instead of 4.
+This is deliberately large. Every seam costs quality — the model loses context across
+the boundary and the overlap can repeat a few words — so the best chunk count is
+**one**. At 10 MB, most single recordings transcribe with no seams at all. The
+earlier 4 MB default split a 45-minute meeting into three pieces for no benefit.
 
 | Value | Effect |
 |---|---|
-| 2 MB | More requests, more granular progress, more overlap seams |
-| 4 MB *(default)* | Balanced |
-| 10 MB | Fewer requests; risks the 60 s timeout on slow uplinks |
+| 4 MB | ~17 min per chunk. More seams, finer progress reporting |
+| 10 MB *(default)* | ~42 min. Most recordings become a single chunk |
+| 20 MB | ~85 min. Fewer seams still, but a failed chunk costs more to retry |
 | >25 MB | **Rejected by `/api/transcribe`** |
 
-`durationSeconds: 600` is currently unused — `split()` computes duration from size
-instead. It is kept as a hook for a future duration-based splitting strategy.
+Lower it if your platform caps request duration — see
+[DEPLOYMENT.md](DEPLOYMENT.md#function-timeouts). Running locally there is no such
+cap, which is why the default assumes you are not on serverless.
 
-The 2-second overlap between chunks is hard-coded in
-[`src/lib/audio-processor.ts`](../src/lib/audio-processor.ts):
+`overlapSeconds` controls how much each chunk backtracks. Below ~1 second you start
+clipping words at boundaries; above ~5 seconds repeated phrases become obvious.
 
-```ts
-const chunkDuration = Math.ceil(totalDuration / numChunks) + 2;
-const start = i * (chunkDuration - 2);
-```
-
-Below ~1 second you start clipping words at boundaries; above ~5 seconds you get
-noticeably repeated phrases.
+Context also carries across seams independently of the overlap: the tail of each
+chunk's transcript is sent as `prompt` with the next chunk, which is what keeps
+names and spellings consistent.
 
 ---
 
@@ -182,24 +231,25 @@ of the transcript equally faithful, and they let text start streaming within sec
 
 ## Rate limits
 
-Set per route at the top of each handler:
+Configured by environment variable, defaulting to **120 requests per minute per IP**
+on each route:
 
-```ts
-// src/app/api/transcribe/route.ts
-const { allowed, retryAfterMs } = checkRateLimit(`transcribe:${ip}`, 10, 60_000);
-
-// src/app/api/polish/route.ts
-const { allowed, retryAfterMs } = checkRateLimit(`polish:${ip}`, 20, 60_000);
+```ini
+RATE_LIMIT_TRANSCRIBE_PER_MIN=120
+RATE_LIMIT_POLISH_PER_MIN=120
 ```
 
-The signature is `checkRateLimit(key, maxRequests, windowMs)`.
+The second one also covers `/api/analyze` and `/api/ask`.
 
-Polish gets double the budget because one file produces more polish calls than
-transcribe calls.
+The defaults are generous on purpose. VocaText is built to run locally against your
+own key, where the only request source is you — and batch-processing fifteen
+recordings legitimately fires a lot of requests. A tight limit there does nothing but
+fail your own job halfway through. The earlier 10/min default could throttle a single
+large batch.
 
-Sizing guidance: a single 1-hour file produces roughly 4 transcribe calls and 5 polish
-calls. The defaults therefore allow about two concurrent hour-long files per IP per
-minute. Raise them for a trusted internal deployment; lower them for anything public.
+**Lower these if anyone else can reach the deployment.** They are the only built-in
+brake on someone else spending your OpenAI credits. See
+[DEPLOYMENT.md](DEPLOYMENT.md#before-you-expose-this-publicly).
 
 > **Understand what this protects.** The limiter is in-process memory. It is real
 > protection on a single long-running server, and only partial on serverless where

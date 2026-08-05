@@ -3,14 +3,47 @@ export const AUDIO_CONFIG = {
   sampleRate: 16000,
   channels: 1,
   format: 'mp3',
+  /**
+   * Loudness-normalise before encoding. Phone recordings are frequently quiet
+   * or uneven — a distant speaker across a desk, a phone in a pocket — and
+   * speech recognition degrades sharply on low-level audio. Normalising costs
+   * nothing in API terms and measurably helps real-world recordings.
+   *
+   * Set to null to disable.
+   */
+  normalizeFilter: 'loudnorm=I=-16:TP=-1.5:LRA=11' as string | null,
 } as const;
 
 export const CHUNK_CONFIG = {
-  maxSizeBytes: 4 * 1024 * 1024,
-  durationSeconds: 600,
+  /**
+   * Split threshold. The API's hard limit is 25 MB; at 32 kbps CBR, 10 MB is
+   * roughly 42 minutes of audio.
+   *
+   * This is deliberately large. Every chunk boundary is a small quality cost —
+   * the model loses context across the seam and the overlap can duplicate a
+   * few words. Most single recordings fit under 42 minutes and therefore make
+   * exactly one chunk with no seams at all. Lower this only if you are on a
+   * platform that caps request duration (see docs/DEPLOYMENT.md).
+   */
+  maxSizeBytes: 10 * 1024 * 1024,
+  /** Seconds of overlap between chunks, so words are not clipped at a seam. */
+  overlapSeconds: 2,
 } as const;
 
 export const MAX_INPUT_FILE_SIZE = 2 * 1024 * 1024 * 1024;
+
+/**
+ * Appended by /api/polish when the model stopped because it hit the token
+ * ceiling rather than finishing. The client strips it and flags the segment —
+ * without it, truncation is silent data loss that reads as a complete result.
+ */
+export const TRUNCATION_SENTINEL = '\n\n<<<VOCATEXT_TRUNCATED>>>';
+
+/** Words per polish request. See docs/CONFIGURATION.md for the trade-off. */
+export const MAX_WORDS_PER_POLISH_SEGMENT = 2000;
+
+/** Characters of preceding transcript carried into the next request for continuity. */
+export const CONTEXT_CARRYOVER_CHARS = 1200;
 
 export const SUPPORTED_EXTENSIONS = [
   '.mp3', '.wav', '.m4a', '.mp4', '.webm', '.ogg',

@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ACCEPT_ATTRIBUTE, SUPPORTED_EXTENSIONS, MAX_INPUT_FILE_SIZE } from '@/lib/constants';
 
 interface UploadZoneProps {
-  onFileSelect: (file: File) => void;
+  onFilesSelect: (files: File[]) => void;
   disabled?: boolean;
 }
 
@@ -14,29 +14,35 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024).toFixed(0)} KB`;
 }
 
-export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) {
+export function UploadZone({ onFilesSelect, disabled = false }: UploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const validate = useCallback(
-    (file: File) => {
-      setError(null);
+    (files: File[]) => {
+      const accepted: File[] = [];
+      const rejected: string[] = [];
 
-      if (file.size > MAX_INPUT_FILE_SIZE) {
-        setError(`File too large (${formatSize(file.size)}). Maximum is ${formatSize(MAX_INPUT_FILE_SIZE)}.`);
-        return;
+      for (const file of files) {
+        if (file.size > MAX_INPUT_FILE_SIZE) {
+          rejected.push(`${file.name} — too large (${formatSize(file.size)})`);
+          continue;
+        }
+        const ext = '.' + (file.name.split('.').pop()?.toLowerCase() || '');
+        if (!SUPPORTED_EXTENSIONS.includes(ext)) {
+          rejected.push(`${file.name} — unsupported format "${ext}"`);
+          continue;
+        }
+        accepted.push(file);
       }
 
-      const ext = '.' + (file.name.split('.').pop()?.toLowerCase() || '');
-      if (!SUPPORTED_EXTENSIONS.includes(ext)) {
-        setError(`Unsupported format "${ext}". Accepted: ${SUPPORTED_EXTENSIONS.join(', ')}`);
-        return;
-      }
-
-      onFileSelect(file);
+      setErrors(rejected);
+      // Accept the good ones even when some are rejected: dropping a folder of
+      // fifteen recordings should not fail wholesale because one is a .txt.
+      if (accepted.length > 0) onFilesSelect(accepted);
     },
-    [onFileSelect],
+    [onFilesSelect],
   );
 
   const onDragOver = useCallback(
@@ -57,8 +63,8 @@ export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) 
       e.preventDefault();
       setIsDragging(false);
       if (disabled) return;
-      const file = e.dataTransfer.files[0];
-      if (file) validate(file);
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length > 0) validate(files);
     },
     [disabled, validate],
   );
@@ -69,8 +75,8 @@ export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) 
 
   const onInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) validate(file);
+      const files = Array.from(e.target.files ?? []);
+      if (files.length > 0) validate(files);
       if (inputRef.current) inputRef.current.value = '';
     },
     [validate],
@@ -88,18 +94,18 @@ export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) 
         onDrop={onDrop}
         className={[
           'relative flex flex-col items-center justify-center',
-          'w-full min-h-[260px] p-10',
+          'w-full min-h-[200px] p-8',
           'rounded-2xl border-2 border-dashed',
           'transition-all duration-300 cursor-pointer select-none',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
           isDragging
             ? 'border-blue-400/60 bg-blue-500/[0.06] shadow-[0_0_40px_-10px_rgba(96,165,250,0.15)]'
-            : 'border-zinc-700/60 hover:border-zinc-500/60 bg-zinc-900/30 hover:bg-zinc-900/50 hover:shadow-[0_0_30px_-10px_rgba(96,165,250,0.08)]',
+            : 'border-zinc-700/60 hover:border-zinc-500/60 bg-zinc-900/30 hover:bg-zinc-900/50',
           disabled ? 'opacity-40 pointer-events-none' : '',
         ].join(' ')}
       >
         <svg
-          className={`w-10 h-10 mb-5 transition-colors duration-200 ${
+          className={`w-9 h-9 mb-4 transition-colors duration-200 ${
             isDragging ? 'text-blue-400' : 'text-zinc-500'
           }`}
           fill="none"
@@ -115,13 +121,16 @@ export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) 
         </svg>
 
         <p className="text-zinc-300 text-sm font-medium mb-1">
-          {isDragging ? 'Drop your file here' : 'Drop your audio or video file here'}
+          {isDragging ? 'Drop your recordings here' : 'Drop recordings here'}
         </p>
-        <p className="text-zinc-500 text-xs">or click to browse</p>
+        <p className="text-zinc-500 text-xs">
+          or click to browse &mdash; select as many as you like
+        </p>
 
         <input
           ref={inputRef}
           type="file"
+          multiple
           accept={ACCEPT_ATTRIBUTE}
           onChange={onInputChange}
           className="hidden"
@@ -129,9 +138,8 @@ export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) 
         />
       </div>
 
-      {/* Format pills */}
-      <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
-        {['MP3', 'WAV', 'M4A', 'FLAC', 'OGG', 'MP4', 'MOV', 'WebM', 'MKV'].map((fmt) => (
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+        {['MP3', 'M4A', 'WAV', 'MP4', 'MOV', 'WebM'].map((fmt) => (
           <span
             key={fmt}
             className="px-2 py-0.5 rounded bg-zinc-800/50 border border-zinc-700/30
@@ -140,11 +148,17 @@ export function UploadZone({ onFileSelect, disabled = false }: UploadZoneProps) 
             {fmt}
           </span>
         ))}
-        <span className="text-zinc-600 text-[10px] ml-1">up to 2 GB</span>
+        <span className="text-zinc-600 text-[10px] ml-1">up to 2 GB each</span>
       </div>
 
-      {error && (
-        <p className="text-red-400/90 text-xs mt-2 text-center">{error}</p>
+      {errors.length > 0 && (
+        <div className="mt-3 space-y-1">
+          {errors.map((e) => (
+            <p key={e} className="text-red-400/90 text-xs text-center">
+              {e}
+            </p>
+          ))}
+        </div>
       )}
     </div>
   );

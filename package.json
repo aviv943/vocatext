@@ -1,8 +1,8 @@
 {
   "name": "vocatext",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Browser-side audio compression plus AI transcription. Upload audio or video, get a clean, polished transcript in 99 languages with optional translation.",
+  "description": "Batch-transcribe recordings locally with AI, then search and question them. Browser-side compression means your original files never leave the device.",
   "keywords": [
     "transcription",
     "speech-to-text",

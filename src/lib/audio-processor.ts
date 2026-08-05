@@ -117,6 +117,9 @@ export class AudioProcessor {
     const exitCode = await ffmpeg.exec([
       '-i', inputName,
       '-vn',
+      // Loudness-normalise quiet or uneven recordings before encoding. This is
+      // the cheapest accuracy win available for phone audio.
+      ...(AUDIO_CONFIG.normalizeFilter ? ['-af', AUDIO_CONFIG.normalizeFilter] : []),
       '-ac', String(AUDIO_CONFIG.channels),
       '-ar', String(AUDIO_CONFIG.sampleRate),
       '-b:a', AUDIO_CONFIG.bitrate,
@@ -155,10 +158,11 @@ export class AudioProcessor {
     onProgress?: ProgressCallback,
   ): Promise<Blob[]> {
     const ffmpeg = this.requireFFmpeg();
+    const overlap = CHUNK_CONFIG.overlapSeconds;
     const bytesPerSecond = (parseInt(AUDIO_CONFIG.bitrate) * 1000) / 8;
     const totalDuration = totalSize / bytesPerSecond;
     const numChunks = Math.ceil(totalSize / CHUNK_CONFIG.maxSizeBytes);
-    const chunkDuration = Math.ceil(totalDuration / numChunks) + 2;
+    const chunkDuration = Math.ceil(totalDuration / numChunks) + overlap;
 
     console.log(`[AudioProcessor] Splitting: totalSize=${(totalSize / 1024 / 1024).toFixed(2)} MB | est. duration=${(totalDuration / 60).toFixed(1)} min | chunks=${numChunks} | chunkDuration=${chunkDuration}s`);
 
@@ -167,12 +171,17 @@ export class AudioProcessor {
     const blobs: Blob[] = [];
 
     for (let i = 0; i < numChunks; i++) {
-      const start = i * (chunkDuration - 2);
+      const start = i * (chunkDuration - overlap);
       const chunkName = `chunk_${i}.mp3`;
 
       const chunkExit = await ffmpeg.exec([
-        '-i', sourceName,
+        // `-ss` BEFORE `-i` is input seeking: ffmpeg jumps straight to the
+        // offset. After `-i` it would decode and discard from zero on every
+        // chunk, which turns splitting a long file into quadratic work.
+        // Safe here because the stream is CBR MP3 being stream-copied, so
+        // seek accuracy is one frame (~26 ms).
         '-ss', String(start),
+        '-i', sourceName,
         '-t', String(chunkDuration),
         '-c:a', 'copy',
         chunkName,

@@ -2,11 +2,13 @@
 
 # VocaText
 
-**Upload audio or video — get a clean, polished transcript.**
+**Transcribe a pile of recordings, then find the ones that matter.**
 
-VocaText compresses media in your browser, transcribes it with OpenAI, and streams
-back a readable transcript. 99 languages, optional translation, no upload of your
-original file.
+Drop in a folder of voice memos you have never listened to. VocaText compresses
+them in your browser, transcribes them with OpenAI, summarises each one, flags the
+ones matching what you are looking for, and lets you question the whole set at once.
+
+Your original files never leave the device. Transcripts stay in your browser.
 
 [![CI](https://github.com/aviv943/vocatext/actions/workflows/ci.yml/badge.svg)](https://github.com/aviv943/vocatext/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -15,7 +17,7 @@ original file.
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Documentation](#documentation) · [Deploy](#deploy) · [Contributing](#contributing)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Documentation](#documentation) · [Deploy](#deploy)
 
 <img src="docs/assets/screenshot.png" alt="VocaText home screen: a drag-and-drop upload zone with source and output language selectors" width="820">
 
@@ -23,142 +25,84 @@ original file.
 
 ---
 
-## Table of contents
+## The problem it solves
 
-- [What it does](#what-it-does)
-- [Why it is built this way](#why-it-is-built-this-way)
-- [Features](#features)
-- [How it works](#how-it-works)
-- [Quick start](#quick-start)
-- [Configuration](#configuration)
-- [Project structure](#project-structure)
-- [Documentation](#documentation)
-- [Cost](#cost)
-- [Deploy](#deploy)
-- [Limits and known constraints](#limits-and-known-constraints)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
+You have fifteen recordings on your phone. You do not remember which is which,
+and listening to all of them would take a day.
 
----
+VocaText transcribes them in one batch, then gives you three ways to find what you
+need: a **summary and topic list** per recording, **focus topics** you describe in
+your own words that get flagged with supporting quotes, and a **question box** that
+answers across every transcript with citations.
 
-## What it does
+## Why browser-side
 
-Drop in a lecture recording, a podcast, a meeting capture, or a video file. VocaText
-gives you back two things:
+Most transcription tools upload your raw media. VocaText re-encodes each file to
+mono 16 kHz 32 kbps MP3 **in the browser** before anything is sent — a two-hour
+1080p recording goes from ~1.5 GB to ~30 MB.
 
-1. **Raw transcript** — what the speech-to-text model actually heard.
-2. **Polished transcript** — the same content with paragraph breaks, corrected
-   punctuation, and cleaned-up grammar, streamed token by token as it is produced.
+The compression is lossless *for this task*: speech models resample to 16 kHz mono
+internally anyway, so the video track and the second channel were going to be
+discarded regardless.
 
-Optionally, the polished pass also **translates** the result into any of 99
-supported languages.
-
-Both versions are available side by side, and either can be copied to the clipboard
-or downloaded as a `.txt` file.
-
-## Why it is built this way
-
-Most transcription tools upload your raw media file to a server. That is slow, it is
-expensive to host, and it means your audio sits on someone else's disk.
-
-VocaText takes a different route: **the heavy lifting happens in your browser.**
-
-A WebAssembly build of FFmpeg runs client-side and re-encodes your file down to mono,
-16 kHz, 32 kbps MP3 before anything leaves the machine. A two-hour recording that
-started as a 1.5 GB video becomes roughly 30 MB of audio. Only that compressed audio
-is sent to the API.
-
-The practical consequences:
-
-| | Server-side transcoding | VocaText (browser-side) |
+| | Server-side transcoding | VocaText |
 |---|---|---|
-| Bytes uploaded | Full original file | ~1–3% of the original |
-| Original media leaves device | Yes | No |
-| Server CPU for transcoding | High | None |
-| Cold-start / queue latency | Yes | No |
-| Works on a $0 hosting tier | Rarely | Yes |
+| Bytes uploaded | Full original file | ~1–3% of it |
+| Original media leaves device | Yes | **No** |
+| Transcripts stored | On a server | **In your browser only** |
+| Server compute | Transcoding + storage | None |
 
-The trade-off is honest and worth stating: transcoding runs on the user's CPU, so a
-long file takes real time on a slow machine, and the first run downloads roughly
-30 MB of FFmpeg WASM. See [Limits](#limits-and-known-constraints).
+The honest cost: transcoding runs on your CPU, and the first run downloads ~30 MB
+of FFmpeg WASM. See [Limits](#limits).
 
 ## Features
 
-- **Browser-side compression** — FFmpeg via WebAssembly; your original file never
-  leaves the device.
-- **Automatic chunking** — files that exceed the API's per-request limit are split
-  into overlapping segments and stitched back together.
-- **Streaming polish** — the cleaned-up transcript renders as it is generated, so
-  you are never staring at a spinner.
-- **99 languages** — auto-detect the source, or pin it explicitly for better
-  accuracy on short or accented audio.
-- **Translation built in** — pick a different output language and the polish pass
-  translates as it formats.
-- **Wide format support** — MP3, WAV, M4A, FLAC, OGG, AAC, MP4, MOV, WebM, MKV,
-  AVI, MPEG, 3GP. Up to 2 GB.
-- **Raw / polished toggle** — inspect exactly what the model heard before it was
-  cleaned up.
-- **Rate limited by default** — per-IP limits on both API routes out of the box.
-- **Security headers** — HSTS, `X-Frame-Options`, `X-Content-Type-Options`,
-  `Referrer-Policy`, and a restrictive `Permissions-Policy` are set in
-  `next.config.ts`.
-- **No database, no auth, no state** — deploy it and it runs.
+- **Batch everything** — drop in any number of files; they queue and run in order.
+- **Survives a refresh** — transcripts persist in IndexedDB. Nothing is uploaded.
+- **Automatic indexing** — every recording gets a title, summary, topics, key
+  points, and apparent speakers.
+- **Focus topics** — describe what you are hunting for in plain language. Each
+  recording is judged against it and flagged with a verbatim supporting quote.
+- **Ask across everything** — one question, answered over the whole library with
+  per-recording citations.
+- **Speaker labels** — optional diarization renders conversations as labelled turns.
+- **Vocabulary hints** — supply names and jargon up front; the biggest single lever
+  on proper-noun accuracy.
+- **Raw and polished side by side** — the raw transcript is always preserved as the
+  faithful record.
+- **99 languages**, with optional translation in the same pass.
+- **Search** across every transcript, with highlighting.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A[User drops audio/video file] --> B[FFmpeg.wasm loads in browser]
-    B --> C[Transcode: mono, 16 kHz, 32 kbps MP3]
-    C --> D{Compressed size > 4 MB?}
-    D -- No --> E[Single chunk]
-    D -- Yes --> F[Split into N overlapping chunks]
-    E --> G[POST /api/transcribe per chunk]
+    A[Drop in N recordings] --> B[Queue]
+    B --> C[FFmpeg.wasm: normalise + transcode to 16 kHz mono MP3]
+    C --> D{Over 10 MB?}
+    D -- No --> E[Single chunk, no seams]
+    D -- Yes --> F[Split with 2s overlap]
+    E --> G[POST /api/transcribe]
     F --> G
-    G --> H[OpenAI speech-to-text]
-    H --> I[Join chunk transcripts = raw text]
-    I --> J[Group into ~2000-word segments]
-    J --> K[POST /api/polish per segment]
-    K --> L[OpenAI chat completion, streamed]
-    L --> M[Polished text renders live]
-    M --> N[Copy or download .txt]
+    G --> H[Raw transcript]
+    H --> I[POST /api/polish - streamed]
+    I --> J[Readable transcript]
+    J --> K[POST /api/analyze]
+    K --> L[Title, summary, topics, focus matches]
+    L --> M[(IndexedDB)]
+    M --> N[Search / POST /api/ask]
 ```
 
-The pipeline in prose:
+Each stage carries context into the next: the tail of one audio chunk seeds the
+transcription of the following one, and the tail of one polished segment seeds the
+next. That is what keeps names and terminology consistent across boundaries.
 
-1. **Load.** `AudioProcessor` fetches the FFmpeg core (`.js` + `.wasm`) from a CDN
-   and instantiates it. Download progress is reported to the UI.
-2. **Transcode.** The file is written to FFmpeg's virtual filesystem and re-encoded
-   with `-vn -ac 1 -ar 16000 -b:a 32k -f mp3`. Video is discarded; speech survives
-   16 kHz mono comfortably because that is what speech models expect anyway.
-3. **Chunk.** If the result exceeds 4 MB, it is split by duration derived from the
-   known bitrate, with a 2-second overlap between chunks so words are not clipped at
-   the seams.
-4. **Transcribe.** Each chunk is POSTed to `/api/transcribe` as multipart form data.
-   The route validates size, applies a rate limit, and forwards to OpenAI. Chunk
-   transcripts are concatenated into the raw text.
-5. **Polish.** Chunks are regrouped into segments of at most ~2000 words and sent to
-   `/api/polish`, which streams the model's response straight back to the browser as
-   `text/plain`. The system prompt is deliberately restrictive — it forbids
-   summarising and requires the output to be at least 95% of the input length,
-   because the failure mode of "clean this up" prompts is silent condensation.
-6. **Deliver.** Both texts land in the result view.
-
-A full walkthrough of every module lives in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Full detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Quick start
 
-### Prerequisites
-
-- **Node.js 20 or newer** (Next.js 16 requires it)
-- **An OpenAI API key** — [create one here](https://platform.openai.com/api-keys)
-- A modern browser with WebAssembly support (any current Chrome, Edge, Firefox, or
-  Safari)
-
-### Install and run
+**Prerequisites:** Node.js 20+, an [OpenAI API key](https://platform.openai.com/api-keys),
+and a modern browser.
 
 ```bash
 git clone https://github.com/aviv943/vocatext.git
@@ -168,176 +112,151 @@ git clone https://github.com/aviv943/vocatext.git
 cd vocatext && npm install
 ```
 
-Create your local environment file from the template:
-
 ```bash
 cp .env.example .env.local
 ```
 
-Open `.env.local` and set your key:
+Put your key in `.env.local`:
 
 ```ini
 OPENAI_API_KEY=sk-...your key...
 ```
 
-Start the dev server:
-
 ```bash
 npm run dev
 ```
 
-Open <http://localhost:3000> and drop in a file. The first transcription downloads
-the FFmpeg WASM bundle (~30 MB, browser-cached afterwards), so give it a moment.
+Open <http://localhost:3000>, drop in your recordings, and type what you are
+looking for in the "What are you looking for?" box. The first run downloads the
+FFmpeg WASM bundle (~30 MB, cached afterwards).
 
 > **New to the codebase?** [docs/TUTORIAL.md](docs/TUTORIAL.md) rebuilds the whole
-> pipeline from an empty Next.js app, one commented step at a time. It is the fastest
-> way to understand *why* each piece exists.
+> pipeline from an empty Next.js app, one constraint at a time.
 
-### Available scripts
+### Scripts
 
-| Script | What it does |
+| Script | Does |
 |---|---|
-| `npm run dev` | Start the dev server on port 3000 |
+| `npm run dev` | Dev server on port 3000 |
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
-| `npm run lint` | ESLint across the project |
-| `npm run typecheck` | `tsc --noEmit` type check |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `tsc --noEmit` |
+
+## Models
+
+Defaults reflect what is currently recommended, and every entry was verified
+against the live API rather than taken from documentation.
+
+**Transcription** — choose per batch in the UI:
+
+| Model | Accuracy | Vocabulary hints | Speaker labels |
+|---|---|---|---|
+| `gpt-transcribe` *(default)* | Best | ✅ | ✗ |
+| `gpt-4o-transcribe-diarize` | Good | ✗ | ✅ |
+| `gpt-4o-mini-transcribe` | Lower | ✗ | ✗ |
+| `whisper-1` | Legacy | ✗ | ✗ |
+
+> **The diarization trade-off is real.** In testing, the diarize model rendered
+> "Kubernetes" as "Cúbernetes" and cannot take keyword hints to correct it. Use it
+> when knowing *who said what* matters more than perfect proper nouns.
+
+**Text** — `gpt-5.6-terra` throughout, with per-task **reasoning effort**: `low`
+for polish (reformatting needs no deliberation) and `high` for analysis and
+questions (deciding whether an obliquely-worded recording bears on your topic
+genuinely does).
+
+GPT-5.5+ models reject an explicit `temperature`, and pre-5.x models reject
+`reasoning_effort`. [`src/lib/models.ts`](src/lib/models.ts) tracks which models
+accept which parameters, so nothing is ever sent somewhere it would 400.
+
+> **Higher effort is not automatically better.** With an earlier "be strict"
+> analyze prompt, raising effort made the model *miss* a real match — it
+> deliberated its way into rejecting an implied manager problem because nothing
+> was stated outright. Reframing the prompt around triage fixed it. Details and
+> the measurement are in
+> [CONFIGURATION.md](docs/CONFIGURATION.md#reasoning-effort).
 
 ## Configuration
 
-Everything is configured through environment variables. Only one is required.
+| Variable | Required | Default |
+|---|---|---|
+| `OPENAI_API_KEY` | **Yes** | — |
+| `TRANSCRIPTION_MODEL` | No | `gpt-transcribe` |
+| `POLISH_MODEL` | No | `gpt-5.6-terra` |
+| `ANALYZE_MODEL` | No | `gpt-5.6-terra` |
+| `ASK_MODEL` | No | `gpt-5.6-terra` |
+| `POLISH_EFFORT` | No | `low` |
+| `ANALYZE_EFFORT` | No | `high` |
+| `ASK_EFFORT` | No | `high` |
+| `RATE_LIMIT_TRANSCRIBE_PER_MIN` | No | `120` |
+| `RATE_LIMIT_POLISH_PER_MIN` | No | `120` |
 
-| Variable | Required | Default | Purpose |
-|---|---|---|---|
-| `OPENAI_API_KEY` | **Yes** | — | Server-side OpenAI credential |
-| `TRANSCRIPTION_MODEL` | No | `gpt-4o-transcribe` | Speech-to-text model |
-| `POLISH_MODEL` | No | `gpt-4o-mini` | Model for the polish/translate pass |
-
-Tuning knobs that are not env vars — chunk sizes, audio bitrate, rate limits, the
-polish system prompt — are documented with their file locations and trade-offs in
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
-
-> **Key safety.** `OPENAI_API_KEY` is read only inside route handlers on the server.
-> It is never prefixed with `NEXT_PUBLIC_`, so Next.js will not inline it into the
-> client bundle. `.env.local` is git-ignored.
-
-## Project structure
-
-```
-vocatext/
-├── src/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── transcribe/route.ts   # POST audio chunk -> transcript text
-│   │   │   └── polish/route.ts       # POST text -> streamed polished text
-│   │   ├── layout.tsx                # Root layout, fonts, SEO metadata
-│   │   ├── page.tsx                  # Single-page UI and state orchestration
-│   │   └── globals.css               # Tailwind v4 theme and animations
-│   ├── components/
-│   │   ├── upload-zone.tsx           # Drag-and-drop + validation
-│   │   ├── language-selector.tsx     # Source and output language pickers
-│   │   ├── progress-tracker.tsx      # Four-stage progress display
-│   │   └── transcription-result.tsx  # Raw/polished toggle, copy, download
-│   ├── hooks/
-│   │   └── use-transcription.ts      # The client-side pipeline state machine
-│   └── lib/
-│       ├── audio-processor.ts        # FFmpeg.wasm transcode + chunking
-│       ├── openai.ts                 # Lazily-constructed OpenAI client
-│       ├── rate-limit.ts             # In-memory sliding-window limiter
-│       └── constants.ts              # Audio config, limits, language list
-├── docs/                             # Full documentation set
-├── .github/                          # CI, issue/PR templates, Dependabot
-└── .env.example                      # Environment template
-```
+Everything else — chunk sizes, the polish prompt, audio encoding — is documented
+in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Documentation
 
-| Document | Read it when you want to |
+| Document | Read it to |
 |---|---|
-| [Tutorial](docs/TUTORIAL.md) | Build the whole thing from scratch, step by step |
-| [Architecture](docs/ARCHITECTURE.md) | Understand the pipeline and every design decision |
-| [API reference](docs/API.md) | Call `/api/transcribe` and `/api/polish` directly |
-| [Configuration](docs/CONFIGURATION.md) | Tune models, chunk sizes, rate limits, prompts |
-| [Deployment](docs/DEPLOYMENT.md) | Ship to Vercel, Docker, or your own server |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Fix a specific error you are seeing |
+| [Tutorial](docs/TUTORIAL.md) | Build the whole thing from scratch |
+| [Architecture](docs/ARCHITECTURE.md) | Understand every design decision |
+| [API reference](docs/API.md) | Call the four endpoints directly |
+| [Configuration](docs/CONFIGURATION.md) | Tune models, chunking, prompts |
+| [Deployment](docs/DEPLOYMENT.md) | Ship to Vercel, Docker, or your own box |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Fix an error you are seeing |
 | [Contributing](CONTRIBUTING.md) | Open a good pull request |
-| [Security policy](SECURITY.md) | Report a vulnerability |
 
 ## Cost
 
-VocaText has no cost of its own — you pay OpenAI directly for two things per file:
+You pay OpenAI directly. Transcription with `gpt-transcribe` is billed per minute
+of audio; polish, analysis, and questions are billed per token.
 
-1. **Transcription**, billed by audio duration.
-2. **Polish**, billed by input + output tokens. A rough rule: 1 hour of speech is
-   roughly 9,000–10,000 words, which is roughly 12,000–14,000 tokens *each* way.
+The token-heavy half is polish, so `POLISH_MODEL` is the main cost lever — or turn
+polish off entirely and keep raw transcripts only (see
+[CONFIGURATION.md](docs/CONFIGURATION.md#recipes)). Current rates are on
+[OpenAI's pricing page](https://openai.com/api/pricing/); they move often enough
+that printing numbers here would only mislead you.
 
-Because the polish pass is the token-hungry half, the cheapest meaningful lever is
-`POLISH_MODEL`. Current per-model rates are on
-[OpenAI's pricing page](https://openai.com/api/pricing/) — they change often enough
-that pinning numbers in a README would only mislead you.
+## Limits
 
-To transcribe without paying for polish at all, see the "disable polishing" recipe in
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+- **Input file:** 2 GB each, enforced in the browser.
+- **Per request:** 25 MB of audio; chunking targets 10 MB (~42 min).
+- **First run:** ~30 MB FFmpeg WASM download, cached afterwards.
+- **Transcoding speed depends on your CPU.** No server-side fallback.
+- **Transcripts live in this browser.** Clearing site data deletes them. Use
+  *Export all* for anything you need to keep.
+- **Polished text is model-edited.** The raw transcript is the faithful record, and
+  is always preserved — check it for anything that matters.
+- **Chunk seams** use a 2-second overlap, so a few words can repeat. Most
+  recordings under ~42 minutes have no seams at all.
+- **Rate limiting is per-process**, so it is only partial protection on serverless.
+  See [DEPLOYMENT.md](docs/DEPLOYMENT.md#rate-limiting-in-production).
 
 ## Deploy
 
-The fastest path is Vercel, which needs no configuration beyond the API key:
+Built to run locally, but it deploys anywhere Next.js does.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Faviv943%2Fvocatext&env=OPENAI_API_KEY&envDescription=Your%20OpenAI%20API%20key&envLink=https%3A%2F%2Fplatform.openai.com%2Fapi-keys&project-name=vocatext&repository-name=vocatext)
+[![Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Faviv943%2Fvocatext&env=OPENAI_API_KEY&envDescription=Your%20OpenAI%20API%20key&envLink=https%3A%2F%2Fplatform.openai.com%2Fapi-keys&project-name=vocatext&repository-name=vocatext)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Faviv943%2Fvocatext&env=OPENAI_API_KEY&envDescription=Your%20OpenAI%20API%20key&envLink=https%3A%2F%2Fplatform.openai.com%2Fapi-keys&project-name=vocatext&repository-name=vocatext)
 
-Docker, self-hosting behind nginx, and the platform-specific gotchas (function
-timeouts, body size limits, why the in-memory rate limiter behaves differently on
-serverless) are covered in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-
-## Limits and known constraints
-
-Stated plainly, so nothing surprises you in production:
-
-- **Input file:** 2 GB maximum, enforced client-side in `upload-zone.tsx`.
-- **Per-request audio:** 25 MB, enforced in `/api/transcribe`. Chunking targets 4 MB
-  to stay comfortably under it.
-- **Polish input:** 100,000 characters per request.
-- **Route duration:** both routes declare `maxDuration = 60`. Very long single chunks
-  can exceed this on slow connections.
-- **First-run download:** ~30 MB of FFmpeg WASM, cached by the browser afterwards.
-- **Transcoding speed depends on the user's CPU.** A multi-hour file on an old laptop
-  is genuinely slow. There is no server-side fallback.
-- **Rate limiting is in-memory and per-instance.** It is real protection for a single
-  long-running server and only partial protection on serverless, where each instance
-  keeps its own counters. Use a shared store (Redis, Upstash) if you need strict
-  limits — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-- **No persistence.** Refreshing the page loses the transcript. This is deliberate:
-  there is no database and nothing is stored server-side.
-- **Chunk boundaries use a fixed 2-second overlap,** which prevents clipped words but
-  can occasionally repeat a few words across a seam.
+> **Read [this first](docs/DEPLOYMENT.md#before-you-expose-this-publicly) before any
+> public deploy.** The API routes are unauthenticated by design — anyone who can
+> reach them spends your OpenAI credits.
 
 ## Roadmap
 
-Ideas that would make good contributions, roughly in order of value:
-
-- [ ] Speaker diarisation ("who said what")
-- [ ] Timestamped output and `.srt` / `.vtt` subtitle export
-- [ ] Redis-backed rate limiting for multi-instance deployments
-- [ ] Resume an interrupted transcription instead of restarting
-- [ ] Self-hosted FFmpeg core instead of the unpkg CDN
+- [ ] Timestamped output and `.srt` / `.vtt` export
 - [ ] Overlap-aware de-duplication at chunk seams
-- [ ] Batch upload of several files
+- [ ] Self-hosted FFmpeg core instead of the unpkg CDN
+- [ ] Known-speaker references, to map diarized "Speaker A" onto real names
+- [ ] Resume an interrupted recording instead of restarting it
 - [ ] Automated test suite
-
-Picking one up? Open an issue first so effort is not duplicated —
-[CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
 ## Contributing
 
-Contributions are genuinely welcome, from typo fixes to whole features. Start with
-[CONTRIBUTING.md](CONTRIBUTING.md) for the setup, coding conventions, and PR
-checklist. All participants are expected to follow the
-[Code of Conduct](CODE_OF_CONDUCT.md).
-
-## Security
-
-Please do not open a public issue for security problems. The disclosure process is in
-[SECURITY.md](SECURITY.md).
+Contributions welcome, from typo fixes to features — see
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Security issues go through [SECURITY.md](SECURITY.md), not public issues.
 
 ## License
 
